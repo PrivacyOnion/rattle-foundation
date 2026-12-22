@@ -1,0 +1,38 @@
+# Copyright 2026 Open Rattle contributors
+# SPDX-License-Identifier: Apache-2.0
+#
+# The notes example as a container: tested and built in a pinned Rust image,
+# then shipped alone in an empty image. No shell, no libc, no package
+# manager in the result: one static binary, run as an unprivileged user.
+#
+#   docker build -f stack/cloud/Containerfile -t notes .
+#   docker run --rm --read-only -v notes-data:/data -p 8080:8080 notes
+#
+# The build image is pinned by digest (a multi-arch index, so x86-64 and
+# arm64 hosts both build natively). Bump it with stack/cloud/README.md.
+
+FROM docker.io/library/rust:1.98.0-alpine3.23@sha256:4743b6231029d726d7a0f81d730a7c9f4eff23225a4499c01e275efb5e260235 AS build
+# test.sh is bash; Alpine ships only busybox sh.
+RUN apk add --no-cache bash
+WORKDIR /src
+COPY stack/ stack/
+# The tests run here too, so an image is never built from failing code.
+# Alpine's Rust targets musl, which links statically by default.
+RUN STACK_OUT=/out STACK_RUSTFLAGS="-C opt-level=3 -C strip=symbols -C codegen-units=1" \
+    stack/test.sh notes \
+ && test "$(ldd /out/notes 2>&1 | grep -c '=>')" = 0
+
+# The folder of the database, made here because the last image has no shell.
+RUN mkdir /data && chown 65534:65534 /data
+
+FROM scratch
+COPY --from=build /out/notes /notes
+COPY --from=build /data /data
+# Fargate mounts an empty volume here and gives it the owner of this directory only if it is declared.
+VOLUME ["/data"]
+# nobody:nogroup. The only place the app writes is /data (its database), so
+# --read-only works with a volume there: docker run --read-only -v notes:/data.
+USER 65534:65534
+ENV PORT=8080 NOTES_DB=/data/notes.db
+EXPOSE 8080
+ENTRYPOINT ["/notes"]

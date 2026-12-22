@@ -1,0 +1,32 @@
+name: "Setup as code (OpenTofu)"
+on:
+  push:
+    branches: ["aws-live-deploy"]
+    paths: ["aws-live/**"]
+permissions:
+  contents: read
+  id-token: write
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    environment: "aws-live"
+    timeout-minutes: 15
+    env:
+      AWS_ACCOUNT_ID: "${{ secrets.AWS_ACCOUNT_ID }}"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
+        with:
+          role-to-assume: "${{ secrets.AWS_ROLE_ARN }}"
+          aws-region: "eu-north-1"
+      - uses: opentofu/setup-opentofu@a1320f892987e89d278cc92dc5adc984fb93aca4 # v2.0.2
+      - name: "Apply the file that stack/deploy wrote"
+        working-directory: aws-live
+        env:
+          TF_VAR_region: eu-north-1
+          TF_VAR_execution_role_arn: ${{ secrets.EXEC_ROLE_ARN }}
+          TF_VAR_subnet_ids: ${{ secrets.SUBNET_IDS }}
+          TF_VAR_security_group_ids: ${{ secrets.SECURITY_GROUP_IDS }}
+        run: |
+          tofu init -input=false
+          tofu apply -input=false -auto-approve
