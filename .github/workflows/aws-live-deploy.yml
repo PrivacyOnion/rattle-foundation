@@ -1,0 +1,67 @@
+name: "Deploy notes (AWS)"
+on:
+  push:
+    branches:
+      - "aws-live-deploy"
+  workflow_dispatch:
+permissions:
+  contents: read
+  id-token: write
+concurrency:
+  group: "deploy-aws-notes-aws-live"
+  cancel-in-progress: false
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment: "aws-live"
+    timeout-minutes: 15
+    env:
+      APP_NAME: "notes"
+      APP_REGION: "eu-north-1"
+      APP_PORT: "8080"
+      APP_MEMORY_MB: "256"
+      APP_MIN_INSTANCES: "1"
+      APP_MAX_INSTANCES: "3"
+      REGISTRY_HOST: "${{ secrets.ECR_REGISTRY }}"
+      IMAGE_REF: "${{ secrets.ECR_REGISTRY }}/notes:${{ github.sha }}"
+      ECS_CLUSTER: "notes"
+      AWS_ACCOUNT_ID: "${{ secrets.AWS_ACCOUNT_ID }}"
+    steps:
+      - name: "Checkout"
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: "Configure AWS credentials"
+        uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
+        with:
+          role-to-assume: "${{ secrets.AWS_ROLE_ARN }}"
+          aws-region: "eu-north-1"
+      - name: "Log in to Amazon ECR"
+        uses: aws-actions/amazon-ecr-login@4e2d8e39d7a39068ab482ed3757ebcfbe06f5e47 # v2.2.1
+      - name: "Build and push to ECR"
+        run: |
+          docker build -t "$IMAGE_REF" .
+          docker push "$IMAGE_REF"
+      - name: "Deploy to Amazon ECS"
+        run: |
+          CURRENT_TASK_DEF="$(aws ecs describe-services \
+            --cluster "$ECS_CLUSTER" \
+            --services "$APP_NAME" \
+            --region "$APP_REGION" \
+            --query 'services[0].taskDefinition' \
+            --output text)"
+          NEW_TASK_DEF_JSON="$(aws ecs describe-task-definition \
+            --task-definition "$CURRENT_TASK_DEF" \
+            --region "$APP_REGION" \
+            --query 'taskDefinition' | jq --arg img "$IMAGE_REF" --arg name "$APP_NAME" '
+              del(.taskDefinitionArn, .revision, .status, .requiresAttributes, .compatibilities, .registeredAt, .registeredBy, .deregisteredAt)
+              | .containerDefinitions |= map(if .name == $name then .image = $img else . end)
+            ')"
+          NEW_TASK_DEF="$(aws ecs register-task-definition \
+            --region "$APP_REGION" \
+            --cli-input-json "$NEW_TASK_DEF_JSON" \
+            --query 'taskDefinition.taskDefinitionArn' \
+            --output text)"
+          aws ecs update-service \
+            --cluster "$ECS_CLUSTER" \
+            --service "$APP_NAME" \
+            --task-definition "$NEW_TASK_DEF" \
+            --region "$APP_REGION"
