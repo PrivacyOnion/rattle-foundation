@@ -27,7 +27,7 @@ RUN mkdir /data && chown 65534:65534 /data
 
 FROM scratch
 COPY --from=build /out/notes /notes
-COPY --from=build /data /data
+COPY --from=build --chown=65534:65534 /data /data
 # Fargate mounts an empty volume here and gives it the owner of this directory only if it is declared.
 VOLUME ["/data"]
 # nobody:nogroup. The only place the app writes is /data (its database), so
