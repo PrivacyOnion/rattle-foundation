@@ -106,10 +106,26 @@ class Sentence(unittest.TestCase):
 
     def test_every_exact_model_that_a_trailer_takes_is_taken_in_the_field(self):
         for decl in ("opencode (qwen3-coder-30b)", "opencode (anthropic/claude-sonnet-5-5)", "opencode (qwen3:30b)", "Codex (o3-mini)",
-                     "Codex (gpt-4o)", "opencode (deepseek-v4.1-flash-free)", "Claude Code (claude-3-5-sonnet)", "Aider (llama3.1-70b)"):
+                     "Codex (gpt-4o)", "opencode (deepseek-v4.1-flash-free)", "Claude Code (claude-3-5-sonnet)", "Aider (llama3.1-70b)",
+                     "opencode (x-ai/grok-4)", "opencode (z-ai/glm-4.6)", "opencode (openrouter/x-ai/grok-4)", "opencode (moonshotai/kimi-k2)",
+                     "opencode (Qwen3-Coder-30B-A3B-Instruct)", "opencode (qwen/qwen3-coder:free)", "opencode (deepseek/deepseek-r1)"):
             self.assertIsNone(M.declaration_problem(decl), decl)
             self.assertEqual(M.read_field(decl), ([decl], []), decl)
             self.assertEqual(M.body_problems(line(f"Model(s): {decl} and what it did: code")), [], decl)
+
+    def test_the_line_that_a_refusal_shows_is_taken_whatever_model_the_commit_names(self):
+        for decl in ("opencode (01-ai/yi-34b)", "opencode (step-3.5)", "Foo (mixtral-8x7b)", "opencode (x-ai/grok-4)"):
+            log = [("a" * 40, DAY, f"x: y\n\nAssisted-by: {decl}\n")]
+            refused = M.problems(line("Model(s): Codex"), log)
+            self.assertTrue(refused, decl)
+            shown = refused[-1].split("`")[1]
+            self.assertIn(decl, shown)
+            self.assertEqual(M.problems(shown, log), [], decl)
+
+    def test_the_words_about_the_work_name_no_tool(self):
+        for work in ("added min, max and their proofs", "wrote the tests, models and the text", "moved the screen, cursor and keys", "fast, auto and default"):
+            self.assertEqual(M.body_problems(line(f"Model(s): Claude Code (claude-opus-5-5) and what it did: {work}")), [], work)
+        self.assertEqual(M.body_problems(line("Model(s): Claude Code (claude-opus-5-5), which added min, max and their proofs")), [])
 
     def test_a_tool_named_alone_in_the_list_is_refused_but_a_word_in_a_sentence_is_not(self):
         for bad in ("Claude Code (claude-opus-5-5) and Antigravity", "Antigravity, Claude Code (claude-opus-5-5)",
@@ -136,9 +152,11 @@ class Sentence(unittest.TestCase):
 
     def test_models_are_told_from_other_words_by_their_shape(self):
         for yes in ("claude-opus-5-6", "Claude Sonnet 5.5", "GPT-6 Luna", "gpt-6.2-sol", "deepseek-v4.1-flash-free", "gemini-4-neon-medium",
-                    "mistral-5-0-nano", "subq-savant-1.4-free", "gpt-4o", "o3-mini", "claude-3-5-sonnet"):
+                    "mistral-5-0-nano", "subq-savant-1.4-free", "gpt-4o", "o3-mini", "claude-3-5-sonnet", "x-ai/grok-4", "kimi-k2",
+                    "nemotron-3-nano-30b-a3b"):
             self.assertTrue(M.model_shape(yes), yes)
-        for no in ("x86-64", "3 files", "see #12", "opus", "gemini", "auto", "4.0", "version 2", "a/b#1", "arm64", "utf-8", "2 of 3", "about 3 files", "over 2 hours", "sha256"):
+        for no in ("x86-64", "3 files", "see #12", "opus", "gemini", "auto", "4.0", "version 2", "a/b#1", "arm64", "utf-8", "2 of 3", "about 3 files", "over 2 hours", "sha256",
+                   "stack/http2", "see docs/step 3", "stack/", "x-ai/grok"):
             self.assertFalse(M.model_shape(no), no)
 
 

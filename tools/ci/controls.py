@@ -596,16 +596,18 @@ CONTROLS = [
     # the refusal shows an example and not the models of the commits
     (".github/scripts/model_declaration.py", 'named = ", ".join(dict.fromkeys(models)) or EXAMPLE.split(" or ")[0]',
      'named = EXAMPLE.split(" or ")[0]', "test_model_declaration",
-     ("test_a_ticked_box_with_no_label_is_refused_and_shows_the_line", "test_the_refusal_shows_the_models_of_the_commits_ready_to_copy")),
+     ("test_a_ticked_box_with_no_label_is_refused_and_shows_the_line", "test_the_refusal_shows_the_models_of_the_commits_ready_to_copy",
+      "test_the_line_that_a_refusal_shows_is_taken_whatever_model_the_commit_names")),
     # a declaration that is refused does not come with the line to write
     (".github/scripts/model_declaration.py", '        return [f"PR description: {p}" for p in bad] + [hint(models)]', '        return [f"PR description: {p}" for p in bad]',
      "test_model_declaration", ("test_the_refusal_shows_the_models_of_the_commits_ready_to_copy",
+                                         "test_the_line_that_a_refusal_shows_is_taken_whatever_model_the_commit_names",
                                          "test_what_is_refused_stays_refused")),
     # only what stands before the words 'and what it did' is read, so a sentence with the declaration after them is refused
     ('.github/scripts/model_declaration.py', '    field = m.group(1)[label.end():].strip()\n', '    field = re.split(r"\\band what it did\\b", m.group(1)[label.end():], maxsplit=1, flags=re.I)[0].strip()\n',
      "test_model_declaration", "test_a_declaration_after_the_words_and_a_list_in_one_parenthesis_pass"),
     # a parenthesis that is no model (x86-64, 3 files, see #12) counts as one
-    ('.github/scripts/model_declaration.py', '    if any(re.match(r"[a-z]*", x.lower()).group() in NOT_MODEL or x.lower() in NOT_MODEL for x in tokens):\n        return False\n', '',
+    ('.github/scripts/model_declaration.py', '    if family in NOT_MODEL or any(x.lower() in NOT_MODEL for x in tokens):\n        return False\n', '',
      "test_model_declaration", ('test_a_parenthesis_that_is_no_model_neither_counts_nor_fails', 'test_models_are_told_from_other_words_by_their_shape')),
     # a model with no version in a parenthesis, like `Cursor (auto)`, is passed over and not refused
     ('.github/scripts/model_declaration.py', '        if not models and attempt(harness, parts):', '        if False:',
@@ -619,7 +621,7 @@ CONTROLS = [
                                          "test_every_exact_model_that_a_trailer_takes_is_taken_in_the_field",
                                          "test_the_harness_is_the_words_in_front_of_the_parenthesis_and_no_more")),
     # a sentence with no declaration in it is taken for one
-    ('.github/scripts/model_declaration.py', '    if not found:\n        why =', '    if False:\n        why =',
+    ('.github/scripts/model_declaration.py', '    if not found and not any(x.lower() in field.lower() for x in models):\n        why =', '    if False:\n        why =',
      "test_model_declaration", ("test_a_parenthesis_that_is_no_model_neither_counts_nor_fails",
                                          "test_the_placeholder_of_the_template_is_no_declaration_and_no_problem",
                                          "test_ticked_needs_every_declaration_exact",
@@ -633,12 +635,27 @@ CONTROLS = [
     # a digit in the family word (`qwen3-coder-30b`) is not a version
     ('.github/scripts/model_declaration.py', '([A-Za-z]{3,})(\\d[\\d.]*)?|(o\\d+)', '([A-Za-z]{3,})()|(o\\d+)',
      "test_model_declaration", ("test_every_exact_model_that_a_trailer_takes_is_taken_in_the_field")),
-    # a `provider/` in front of a model is cut at the slash and refused
-    ('.github/scripts/model_declaration.py', 're.split(r"[\\s_/:-]+", text)', 're.split(r"[\\s_:-]+", text)',
-     "test_model_declaration", "test_every_exact_model_that_a_trailer_takes_is_taken_in_the_field"),
+    # a `provider/` in front of a model is judged as a part of its name
+    ('.github/scripts/model_declaration.py', 'provider, _, name = text.rpartition("/")', 'provider, _, name = "", "", text',
+     "test_model_declaration", ("test_every_exact_model_that_a_trailer_takes_is_taken_in_the_field", "test_models_are_told_from_other_words_by_their_shape")),
+    # a path with a digit (`stack/http2`) is a model
+    ('.github/scripts/model_declaration.py', ' and not provider or any(', ' or any(',
+     "test_model_declaration", "test_models_are_told_from_other_words_by_their_shape"),
+    # a version that is no number, as in kimi-k2, is none for a known family either
+    ('.github/scripts/model_declaration.py', 'if family in NAMED and " " not in name and', 'if False and',
+     "test_model_declaration", ("test_every_exact_model_that_a_trailer_takes_is_taken_in_the_field", "test_models_are_told_from_other_words_by_their_shape")),
+    # the line that a refusal shows, with the models of the commits, is refused again when they have an unusual shape
+    ('.github/scripts/model_declaration.py', ' and not any(x.lower() in field.lower() for x in models)', '',
+     "test_model_declaration", "test_the_line_that_a_refusal_shows_is_taken_whatever_model_the_commit_names"),
+    # the words about the work are read as tools that are named alone (`added min, max and their proofs`)
+    ('.github/scripts/model_declaration.py', 're.split(r"\\bwhat it did\\b", ', 're.split(r"\\x00", ',
+     "test_model_declaration", "test_the_words_about_the_work_name_no_tool"),
+    ('.github/scripts/model_declaration.py', 'BARE = HARNESSES | NAMED |', 'BARE = HARNESSES | FAMILIES |',
+     "test_model_declaration", "test_the_words_about_the_work_name_no_tool"),
     # a tool named alone beside a valid declaration is passed over
     ('.github/scripts/model_declaration.py', '.lower() in BARE:', '.lower() in set():',
-     "test_model_declaration", "test_a_tool_named_alone_in_the_list_is_refused_but_a_word_in_a_sentence_is_not"),
+     "test_model_declaration", ("test_a_tool_named_alone_in_the_list_is_refused_but_a_word_in_a_sentence_is_not",
+                                         "test_the_line_that_a_refusal_shows_is_taken_whatever_model_the_commit_names")),
 ]
 
 COPY = [CI.rstrip("/"), "tools/fuzz", "rattle/bootstrap.sh", "rattle/bootstrap/steps.sh", "tools/proofs", ".github/workflows", ".github/actions", ".github/scripts", "tools/check.py", "stack/test.sh", "stack/controls.py", "antt/devloop.sh"]
