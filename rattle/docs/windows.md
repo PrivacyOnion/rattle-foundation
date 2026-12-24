@@ -6,7 +6,7 @@ Short version:
 
 - There is no Windows installer and no prebuilt `rattle.exe` anywhere. On 21 December 2026 the repository had no release and no tag.
 - You build `rattle.exe` yourself. That takes a Linux x86-64 machine (hours) and a Windows x86-64 machine (about 20 minutes).
-- The programs it makes run on Windows. **Nothing about them is proved**: nothing models Windows yet, so the compiler refuses every proof step for it.
+- The programs it makes run on Windows. **Nothing about them is proved**: nothing models Windows yet, so the compiler refuses every proof step for it. A build with no proof [checks each index, sum, division and shift as the program runs](#bounds-and-overflow-checks).
 - It is a preview. [`docs/project/FUNCTIONALITY-CHECKLIST.yaml`](../../docs/project/FUNCTIONALITY-CHECKLIST.yaml) lists "The Rattle compiler runs on Windows" and "Compile programs for Windows x86-64 and ARM64" ([#30](https://github.com/rattle-foundation/rattle/issues/30)) as `No`.
 
 ## What you need
@@ -87,6 +87,12 @@ Build and run it:
 
 The build prints a note that nothing models Windows, so nothing about the program is proved. The program prints `hello`.
 
+### Bounds and overflow checks
+
+**A build with no proof checks each index, sum, difference, product, division and shift as the program runs on Windows**, as Rust's debug build does, in a plain `.rt` file as in the Rust dialect. A check that fails ends the program with the exception `0xC000001D` (an illegal instruction) and a message on standard error that names the file and the line, such as `panicked at hello.rt:6:13:` and, on the next line, `attempt to add with overflow`. It was run for `+`, `-`, `*`, `/`, `<<` on `u8`, `usize` and `i32`, and for an index of an array, with `--baseline` and with `-O3`.
+
+`--unchecked` leaves the checks out, and the build says so in a note. `as` and float operators are not checked. The checks are in each crate that you list, except those that `--library-crates` names, so the standard library is as it was built. [The reference](REFERENCE.md#starting-with-no-proofs) says more.
+
 Larger programs to try are in [`tests/first_programs`](../tests/first_programs/README.md): `tests/windows/compiler/reference.sh` copies eight of them (`grades`, `game_of_life`, `bank`, `rpn`, `word_frequency`, `fraction_arithmetic`, `sequences`, `life`) with their `expected.txt`, and the test builds, runs and compares each one.
 
 What each option does:
@@ -99,6 +105,8 @@ What each option does:
 | `--library-crates`, `NAME=...rti` | The built standard library, as in [the Linux example](../README.md#building-without-proofs) |
 
 For `-O3`, `build` reads `NAME.rtb` in place of `NAME.rto`. `std\` has no such files, so make them once from the library's sources: `tests/windows/compiler/reference.sh` writes those as `lib\`, here `reference\lib\`.
+
+If `NAME.rts` is beside `NAME.rti`, `build -O3` links it in place of compiling that crate again with your program. `bootstrap/windows.sh` writes these objects as `std\NAME.optimized`: copy each to `lib\NAME.rts`, from the same run that wrote the `.rti`, `.rtc` and `.rtb` beside it. An object records the bodies that it was made from, and the build refuses one that was not made from the files beside it, with a message that names it: copy the right file, or remove it to compile that crate again with the program. It has to be an object that `windows.sh` wrote. Without them every crate is compiled in full on each build, which took 15 s for a program of ten lines on 8 cores, and with them 1.6 s. The program has the same bytes either way.
 
     $below = @{ core = @(); global = @('core'); os = @('core'); access = @('core', 'os'); heap = @('core', 'access', 'os')
         alloc = @('core', 'global'); std = @('core', 'access', 'alloc', 'global', 'heap', 'os') }
@@ -117,6 +125,34 @@ For `-O3`, `build` reads `NAME.rtb` in place of `NAME.rto`. `std\` has no such f
 `build` keeps no cache, so each run compiles your sources again. `--incremental` and `--watch` are refused for Windows. [`tests/windows/build`](../tests/windows/build/README.md) says what else is checked, including a program that is still running when it is built again: Windows will not replace a running file, so the build stops and names it.
 
 To write for Windows only, put a file `NAME.windows.rt` beside `NAME.rt`: for Windows it takes the place of `NAME.rt`. A crate may list `#![targets("x86_64-windows")]`. [The reference](REFERENCE.md#a-crate) has the rules, and what a program may call: the Windows functions that it declares in `unsafe extern "win64"` blocks are checked against a closed list.
+
+## Where `std` answers otherwise than Rust's
+
+Built for Windows, `std` gives the answers that it gives on Linux, and Rust's gives Windows' own. A program that is right on both
+systems with Rust is mostly right here too. These are the places where one that only knows Windows can go wrong:
+
+| What the program does | Rust on Windows | Rattle on Windows |
+|---|---|---|
+| It reads `raw_os_error()`, or prints an error | Windows' number, and a text in the system's language | Linux's number and an English text: for a folder that isn't empty 39 and not 145. `kind()` is the same but for the rows below |
+| A socket's read runs into its timeout | `TimedOut` | `WouldBlock`. Ask for both, as Rust's documentation says |
+| It sets a socket's timeout to more than 24 days | Cut to 49 days | Cut to 24 days |
+| It receives a datagram into a buffer that is too small | An error | The part that fits. The rest is lost |
+| It accepts from a nonblocking listener | The new stream is nonblocking too | The new stream blocks |
+| `UdpSocket::send` with no peer | `NotConnected` | A kind with no name |
+| `set_ttl(0)` | Accepted | `InvalidInput` |
+| It opens a folder as a file | `PermissionDenied` | `File::open` works, and reading gives `IsADirectory`. `remove_file` of a folder gives that too |
+| It names a file in a way that Windows refuses (`a?b`, or 300 letters) | `InvalidFilename` | `InvalidInput` |
+| It writes to a file that is open for reading, or reads one that is open for writing | `PermissionDenied` | A kind with no name, and `InvalidInput` for `set_len` |
+| It renames a folder over a file | The file is replaced | `NotADirectory`, and the file stays |
+| It renames a file over an empty folder | `PermissionDenied` | `IsADirectory` |
+| `fs::read_link` of a file that is no link, or a seek before the start | A kind with no name | `InvalidInput` |
+| `fs::canonicalize` | `\\?\C:\Windows` | `C:\Windows` |
+| It computes with `SystemTime` | Steps of 100 ns, from the year 1601 to 30828 | Steps of 1 ns, and no such limits. The times of files have steps of 100 ns all the same |
+| It lists a folder with a name that is not valid UTF-16 | The name is kept, and opens the file | The wrong part becomes U+FFFD, and the name opens nothing |
+
+[`tests/windows/differences`](../tests/windows/differences/README.md) prints all of them but the last, with the 100 lines or so of the
+same program that agree. It ran on Windows 11 on 24 December 2026, and was compared with rustc 1.97.1. It doesn't cover everything
+that `std` has.
 
 ## What is missing
 

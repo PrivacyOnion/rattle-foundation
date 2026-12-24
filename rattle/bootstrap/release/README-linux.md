@@ -4,7 +4,7 @@ The Rattle compiler from [rattle-foundation/rattle](https://github.com/rattle-fo
 
 ## Try it
 
-    tar xzf rattle-x86_64-linux.tar.gz
+    tar xf rattle-x86_64-linux.tar.xz
     cd rattle-x86_64-linux
     sha256sum --check --quiet SHA256SUMS
     ./build.sh hello.rt
@@ -30,6 +30,7 @@ You need Linux on x86-64 with AVX2, as the project's README asks, and Bash. It w
 | File | What it is |
 |---|---|
 | `rattle` | the compiler |
+| `rattle_format` | lays out Rattle source: `rattle_format FILE..` rewrites each file in place. It reads only files, prints `error: FILE: ...` for one that it refuses and leaves that file as it is. `cargo rattle fmt` runs it on a package and keeps CRLF line ends |
 | `std/` | the standard library's seven crates (`core`, `os`, `access`, `heap`, `global`, `alloc`, `std`), compiled at `-O3` by `make-std.sh` |
 | `build.sh` | compiles one program |
 | `make-std.sh` | builds `std/` again from a checkout: `./make-std.sh PATH/TO/rattle` |

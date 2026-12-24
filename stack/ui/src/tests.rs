@@ -20,6 +20,41 @@ use crate::diff::{apply, diff, Patch};
 use crate::element::{BuildError, Element, Node};
 use crate::render::{render_terminal, render_to_string};
 
+/// A folder of its own for each use, deleted when the test ends, also when it fails. The process id alone is no
+/// name of its own: every test of this binary runs in one process, side by side.
+// A build with Rattle leaves it out with the tests that compile a page (see markup.rs).
+#[cfg(panic = "unwind")]
+struct Scratch(std::path::PathBuf);
+
+#[cfg(panic = "unwind")]
+impl Scratch {
+    fn new(name: &str) -> Scratch {
+        static USED: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+        let n = USED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let path = std::env::temp_dir().join(format!("ui-{name}-{}-{n}", std::process::id()));
+        std::fs::create_dir_all(&path).unwrap();
+        Scratch(path)
+    }
+}
+
+#[cfg(panic = "unwind")]
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+#[test]
+#[cfg(panic = "unwind")]
+fn two_scratch_folders_of_one_name_are_two_and_go_when_dropped() {
+    let (a, b) = (Scratch::new("twice"), Scratch::new("twice"));
+    assert_ne!(a.0, b.0);
+    std::fs::write(a.0.join("page.rs"), "a").unwrap();
+    let gone = a.0.clone();
+    drop(a);
+    assert!(!gone.exists() && b.0.exists());
+}
+
 /// A small deterministic generator, so a failure reproduces from its seed.
 struct Rng(u64);
 
@@ -496,6 +531,15 @@ fn a_components_head_entries_go_and_come_with_it_and_the_last_title_wins() {
 }
 
 #[test]
+fn a_link_that_runs_a_script_in_the_head_is_left_out_and_ends_nothing() {
+    use crate::head;
+    for entry in [head::link("canonical", "javascript:x"), head::stylesheet("javascript:x"), head::script(" JavaScript:x")] {
+        let page = crate::render::render_to_string(&entry);
+        assert!(!page.to_ascii_lowercase().contains("javascript:"), "{page}");
+    }
+}
+
+#[test]
 fn head_values_cannot_leave_their_place() {
     use crate::head::{self, render_document};
     let document = render_document("en\"x", &page(vec![head::title("</title><script>"), head::meta("description", "\"><script>")]));
@@ -518,6 +562,23 @@ fn chart(first: &str) -> Element {
         n("a", &[("XLINK:HREF", "#total")], vec![n("text", &[("x", "50"), ("y", "48"), ("textLength", "40")], vec![Element::text("Sales")])]),
         n("foreignObject", &[("width", "100"), ("height", "10")], vec![n("p", &[], vec![Element::text("2026")])]),
     ])])
+}
+
+#[test]
+fn a_link_that_runs_a_script_is_refused() {
+    let node = |name: &str, value: &str| Node::new("a").unwrap().attr(name, value).err();
+    for link in ["javascript:alert(1)", "JavaScript:x", " \u{1}javascript:x", "java\nscr\tipt\r:x", "\tjavascript\n:x"] {
+        for name in ["href", "HREF", "xlink:href", "src", "action", "formaction", "data"] {
+            assert!(matches!(node(name, link), Some(BuildError::ScriptUrl(_))), "{name} {link:?}");
+        }
+    }
+    for link in ["/javascript:x", "https://a.example/?q=javascript:x", "#javascript:x", "javascript", "java script:x", "mailto:a@a.example", ""] {
+        assert_eq!(node("href", link), None, "{link:?}");
+    }
+    assert_eq!(node("title", "javascript:x"), None);
+    assert!(matches!(node("to", "javascript:x"), Some(BuildError::ScriptUrl(_))));
+    assert!(matches!(node("values", "/a; javascript:x"), Some(BuildError::ScriptUrl(_))));
+    assert_eq!(node("values", "0;1;0"), None);
 }
 
 #[test]

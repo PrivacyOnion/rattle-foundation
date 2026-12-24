@@ -7,6 +7,7 @@
 use backend::{Config, DEFAULT_FUEL, Generator, Scope};
 use cli::arguments::{Arguments, Level};
 use cli::disk;
+use cli::host;
 use limits::MAX_LIBRARY_WORKERS;
 use o3_worker::Worker;
 use pool::Pool;
@@ -34,13 +35,15 @@ pub fn of_whole_build(arguments: &Arguments<'_>) -> Config {
     }
 }
 
-/// Only the optimizing code generator needs any.
+/// Only the optimizing code generator needs any, and no more than `most`, since each reserves its tables
+/// at once.
 #[never_panics]
 #[unconfined]
 pub fn workers(
     arguments: &Arguments<'_>,
     config: Config,
     pool: &Pool,
+    most: usize,
 ) -> Result<Vec<Worker>, String> {
     if config.optimizes_library() {
         return workers_for_library(pool);
@@ -49,12 +52,12 @@ pub fn workers(
         return Ok(Vec::new());
     };
 
-    let count = pool.threads();
+    let count = pool.threads().min(most).max(1);
     let mut workers = Worker::several_for(count, arguments.is_windows);
     if workers.is_empty() {
-        return Err(String::from(
-            "error: O3 needs 9 GiB of address space for its tables, of which it touches little; \
-             raise the limit on it (ulimit -v), or let the system overcommit memory",
+        return Err(format!(
+            "error: O3 needs 9 GiB of address space for its tables, of which it touches little; {}",
+            host::how_to_get_memory()
         ));
     }
     if workers.len() < count {

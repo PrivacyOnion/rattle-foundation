@@ -123,21 +123,50 @@ fn a_listener_that_std_made_accepts_without_blocking() {
     let std_listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let address = std_listener.local_addr().unwrap();
     let clone = std_listener.try_clone().unwrap();
+    // The client comes when it is told to, after the accept has timed out. An accept that held the thread would never
+    // get there: the client comes by itself in the end, and the accept that takes it fails the test.
+    let (timed_out, wait) = std::sync::mpsc::channel::<()>();
     let late = std::thread::spawn(move || {
-        std::thread::sleep(Duration::from_millis(300));
+        let _ = wait.recv_timeout(Duration::from_secs(30));
         std::net::TcpStream::connect(address).unwrap()
     });
     block_on(async {
         let listener = TcpListener::from_std(clone).unwrap();
-        let started = std::time::Instant::now();
         let waiting = timeout(Duration::from_millis(50), listener.accept());
         let tick = spawn(async { crate::sleep(Duration::from_millis(10)).await });
-        assert!(waiting.await.is_err(), "nothing had come yet");
+        assert!(waiting.await.is_err(), "nothing had come yet: the thread was held by the accept");
         tick.await.unwrap();
-        assert!(started.elapsed() < Duration::from_millis(250), "the thread was held by the accept");
+        timed_out.send(()).unwrap();
         let (stream, _) = timeout(Duration::from_secs(5), listener.accept()).await.unwrap().unwrap();
         drop(stream);
     });
     late.join().unwrap();
     drop(std_listener);
+}
+
+/// Two runtimes share a listener by a clone each, and one connection comes: one takes it, and the other must go on
+/// waiting without holding its thread, so its timer still runs. (On Windows `accept` held it in some of the rounds.)
+#[test]
+fn a_connection_that_another_thread_takes_does_not_block_the_runtime() {
+    for round in 0..300 {
+        let first = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let _client = std::net::TcpStream::connect(first.local_addr().unwrap()).unwrap();
+        let second = first.try_clone().unwrap();
+        let start = std::sync::Arc::new(std::sync::Barrier::new(2));
+        let (done, ended) = std::sync::mpsc::channel();
+        for listener in [first, second] {
+            let (start, done) = (start.clone(), done.clone());
+            std::thread::spawn(move || {
+                start.wait();
+                crate::block_on(async {
+                    let listener = crate::net::TcpListener::from_std(listener).unwrap();
+                    let _ = crate::timeout(Duration::from_millis(1), listener.accept()).await;
+                });
+                let _ = done.send(());
+            });
+        }
+        for _ in 0..2 {
+            assert!(ended.recv_timeout(Duration::from_secs(5)).is_ok(), "round {round}: accept holds its thread");
+        }
+    }
 }
